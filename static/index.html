@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Semantic Search MVP</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div>
+        <h1>Система семантического поиска</h1>
+        <p>Поиск по базе знаний компании на естественном языке</p>
+      </div>
+      <div class="metric">
+        <span id="documentCount">0</span>
+        <small>документов</small>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="card search-panel">
+      <h2>Поиск</h2>
+      <div class="search-row">
+        <input
+          type="text"
+          id="searchInput"
+          placeholder="Например: хочу в отпуск, сломался принтер, где поесть"
+        />
+        <select id="topKSelect" aria-label="Количество результатов">
+          <option value="3">Топ 3</option>
+          <option value="5">Топ 5</option>
+          <option value="10">Топ 10</option>
+        </select>
+        <button id="searchBtn">Найти</button>
+      </div>
+      <div class="examples" id="examples">
+        <button type="button" data-query="где поесть">где поесть</button>
+        <button type="button" data-query="хочу в отпуск">хочу в отпуск</button>
+        <button type="button" data-query="сломался принтер">сломался принтер</button>
+        <button type="button" data-query="подозрительное письмо">подозрительное письмо</button>
+      </div>
+      <div id="searchStatus" class="status"></div>
+      <div id="results" class="results"></div>
+      </section>
+
+      <aside class="side-panel">
+        <section class="card">
+          <h2>Добавить документ</h2>
+          <form id="documentForm">
+            <input type="hidden" id="documentIdInput" />
+            <input type="text" id="titleInput" placeholder="Заголовок документа" required />
+            <textarea id="contentInput" placeholder="Текст документа" rows="7" required></textarea>
+            <div class="form-actions">
+              <button type="submit" id="saveDocumentBtn">Сохранить документ</button>
+              <button type="button" id="cancelEditBtn" class="ghost-btn hidden">Отменить</button>
+            </div>
+          </form>
+          <div id="formStatus" class="status"></div>
+        </section>
+
+        <section class="card">
+          <h2>Импорт файлов</h2>
+          <form id="importForm">
+            <input type="file" id="fileInput" accept=".json,.txt,.md" required />
+            <button type="submit">Импортировать</button>
+          </form>
+          <button type="button" id="reindexBtn" class="ghost-btn wide-btn">Переиндексировать базу</button>
+          <div id="importStatus" class="status"></div>
+        </section>
+
+        <section class="card">
+          <div class="section-top">
+            <h2>Список документов</h2>
+            <button type="button" id="refreshDocsBtn" class="ghost-btn">Обновить</button>
+          </div>
+          <div id="documentsStatus" class="status"></div>
+          <div id="documentsList" class="documents-list"></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

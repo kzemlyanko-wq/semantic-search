@@ -1,0 +1,87 @@
+import os
+import tempfile
+from pathlib import Path
+
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+os.environ["SEMANTIC_SEARCH_DB"] = str(Path(tempfile.gettempdir()) / "semantic_search_mvp_tests.sqlite3")
+
+db_path = Path(os.environ["SEMANTIC_SEARCH_DB"])
+if db_path.exists():
+    db_path.unlink()
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+def test_health_endpoint():
+    with TestClient(app) as client:
+        response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"message": "API is running"}
+
+
+def test_documents_are_seeded():
+    with TestClient(app) as client:
+        response = client.get("/documents")
+
+    assert response.status_code == 200
+    assert len(response.json()) >= 20
+
+
+def test_search_validates_query_and_top_k():
+    with TestClient(app) as client:
+        empty_response = client.get("/search", params={"query": "   "})
+        bad_top_k_response = client.get("/search", params={"query": "отпуск", "top_k": 11})
+
+    assert empty_response.status_code == 400
+    assert bad_top_k_response.status_code == 400
+
+
+def test_add_update_delete_document_flow():
+    with TestClient(app) as client:
+        create_response = client.post(
+            "/add-document",
+            json={
+                "title": "Как получить доступ к тестовой системе",
+                "content": "Для доступа к тестовой системе сотрудник подает заявку в ИТ-поддержку.",
+            },
+        )
+        assert create_response.status_code == 200
+        created = create_response.json()
+
+        update_response = client.put(
+            f"/documents/{created['id']}",
+            json={
+                "title": "Как обновить доступ к тестовой системе",
+                "content": "Для обновления доступа сотрудник создает заявку и указывает нужную роль.",
+            },
+        )
+        assert update_response.status_code == 200
+        assert update_response.json()["title"] == "Как обновить доступ к тестовой системе"
+
+        delete_response = client.delete(f"/documents/{created['id']}")
+        assert delete_response.status_code == 200
+
+        missing_response = client.get(f"/documents/{created['id']}")
+        assert missing_response.status_code == 404
+
+
+def test_import_txt_file():
+    with TestClient(app) as client:
+        response = client.post(
+            "/documents/import",
+            files={
+                "file": (
+                    "test_instruction.txt",
+                    "Инструкция описывает порядок получения временного доступа к тестовому стенду.",
+                    "text/plain",
+                )
+            },
+        )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["imported"] == 1
+    assert data["documents"][0]["embedding_dimensions"] == 384
