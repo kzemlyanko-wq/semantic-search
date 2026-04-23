@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import re
 from pathlib import Path
 from typing import List
 
@@ -13,6 +14,20 @@ SUPPORTED_IMPORT_FORMATS = {".json", ".txt", ".md", ".csv", ".pdf", ".docx"}
 
 def _filename_title(filename: str) -> str:
     return Path(filename or "document").stem.replace("_", " ").replace("-", " ").strip()
+
+
+def _clean_heading(value: str) -> str:
+    value = re.sub(r"^\s{0,3}#{1,6}\s*", "", value)
+    value = re.sub(r"^\s*(title|заголовок)\s*:\s*", "", value, flags=re.IGNORECASE)
+    return value.strip(" \t\r\n:.-")
+
+
+def _extract_title_from_text(content: str, fallback_title: str) -> str:
+    for line in content.splitlines():
+        title = _clean_heading(line)
+        if len(title) >= 3:
+            return title[:200]
+    return fallback_title[:200]
 
 
 def _parse_json_documents(raw_text: str) -> List[dict]:
@@ -73,6 +88,13 @@ def _parse_csv_documents(raw_text: str, fallback_title: str) -> List[dict]:
     return documents
 
 
+def _with_import_metadata(documents: List[dict], filename: str) -> List[dict]:
+    for document in documents:
+        document["source"] = "import"
+        document["source_filename"] = filename
+    return documents
+
+
 def _parse_pdf_document(raw: bytes, fallback_title: str) -> List[dict]:
     reader = PdfReader(io.BytesIO(raw))
     pages = []
@@ -83,7 +105,7 @@ def _parse_pdf_document(raw: bytes, fallback_title: str) -> List[dict]:
     content = "\n\n".join(pages).strip()
     if not content:
         raise ValueError("Could not extract text from PDF")
-    return [{"title": fallback_title, "content": content}]
+    return [{"title": _extract_title_from_text(content, fallback_title), "content": content}]
 
 
 def _parse_docx_document(raw: bytes, fallback_title: str) -> List[dict]:
@@ -100,7 +122,7 @@ def _parse_docx_document(raw: bytes, fallback_title: str) -> List[dict]:
     content = "\n".join(paragraphs + table_rows).strip()
     if not content:
         raise ValueError("Could not extract text from DOCX")
-    return [{"title": fallback_title, "content": content}]
+    return [{"title": _extract_title_from_text(content, fallback_title), "content": content}]
 
 
 def parse_uploaded_documents(filename: str, raw: bytes) -> List[dict]:
@@ -121,14 +143,18 @@ def parse_uploaded_documents(filename: str, raw: bytes) -> List[dict]:
             raise ValueError("Text files must be UTF-8 encoded") from exc
 
         if suffix == ".json":
-            return _parse_json_documents(text)
+            return _with_import_metadata(_parse_json_documents(text), filename)
         if suffix == ".csv":
-            return _parse_csv_documents(text, fallback_title)
-        return [{"title": fallback_title, "content": text.strip()}]
+            return _with_import_metadata(_parse_csv_documents(text, fallback_title), filename)
+        content = text.strip()
+        return _with_import_metadata(
+            [{"title": _extract_title_from_text(content, fallback_title), "content": content}],
+            filename,
+        )
 
     if suffix == ".pdf":
-        return _parse_pdf_document(raw, fallback_title)
+        return _with_import_metadata(_parse_pdf_document(raw, fallback_title), filename)
     if suffix == ".docx":
-        return _parse_docx_document(raw, fallback_title)
+        return _with_import_metadata(_parse_docx_document(raw, fallback_title), filename)
 
     raise ValueError("Unsupported file format")

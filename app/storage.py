@@ -24,6 +24,8 @@ def _row_to_document(row: sqlite3.Row) -> Dict:
         "title": row["title"],
         "content": row["content"],
         "embedding": json.loads(row["embedding"] or "[]"),
+        "source": row["source"],
+        "source_filename": row["source_filename"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -39,11 +41,21 @@ def ensure_storage() -> None:
                 title TEXT NOT NULL,
                 content TEXT NOT NULL,
                 embedding TEXT NOT NULL DEFAULT '[]',
+                source TEXT NOT NULL DEFAULT 'manual',
+                source_filename TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
             """
         )
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(documents)").fetchall()
+        }
+        if "source" not in columns:
+            connection.execute("ALTER TABLE documents ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'")
+        if "source_filename" not in columns:
+            connection.execute("ALTER TABLE documents ADD COLUMN source_filename TEXT")
         connection.commit()
 
 
@@ -61,7 +73,7 @@ def load_documents(sort_by: str = "id", sort_order: str = "asc") -> List[Dict]:
     with _connect() as connection:
         rows = connection.execute(
             f"""
-            SELECT id, title, content, embedding, created_at, updated_at
+            SELECT id, title, content, embedding, source, source_filename, created_at, updated_at
             FROM documents
             ORDER BY {order_by} {direction}, id ASC
             """
@@ -74,7 +86,7 @@ def get_document(document_id: int) -> Dict | None:
     with _connect() as connection:
         row = connection.execute(
             """
-            SELECT id, title, content, embedding, created_at, updated_at
+            SELECT id, title, content, embedding, source, source_filename, created_at, updated_at
             FROM documents
             WHERE id = ?
             """,
@@ -92,14 +104,16 @@ def save_documents(documents: List[Dict]) -> None:
             updated_at = document.get("updated_at") or created_at
             connection.execute(
                 """
-                INSERT INTO documents (id, title, content, embedding, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO documents (id, title, content, embedding, source, source_filename, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     document.get("id"),
                     document["title"].strip(),
                     document["content"].strip(),
                     json.dumps(document.get("embedding", []), ensure_ascii=False),
+                    document.get("source", "manual"),
+                    document.get("source_filename"),
                     created_at,
                     updated_at,
                 ),
@@ -107,19 +121,27 @@ def save_documents(documents: List[Dict]) -> None:
         connection.commit()
 
 
-def add_document(title: str, content: str, embedding: List[float] | None = None) -> Dict:
+def add_document(
+    title: str,
+    content: str,
+    embedding: List[float] | None = None,
+    source: str = "manual",
+    source_filename: str | None = None,
+) -> Dict:
     ensure_storage()
     timestamp = _now_iso()
     with _connect() as connection:
         cursor = connection.execute(
             """
-            INSERT INTO documents (title, content, embedding, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO documents (title, content, embedding, source, source_filename, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 title.strip(),
                 content.strip(),
                 json.dumps(embedding or [], ensure_ascii=False),
+                source,
+                source_filename,
                 timestamp,
                 timestamp,
             ),

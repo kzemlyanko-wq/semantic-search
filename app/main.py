@@ -38,6 +38,8 @@ def _to_document_response(document: dict) -> dict:
         "title": document["title"],
         "content": document["content"],
         "embedding_dimensions": len(document.get("embedding", [])),
+        "source": document.get("source", "manual"),
+        "source_filename": document.get("source_filename"),
         "created_at": document.get("created_at"),
         "updated_at": document.get("updated_at"),
     }
@@ -78,9 +80,14 @@ def ensure_document_embeddings(force: bool = False) -> int:
     return reindexed
 
 
-def _create_document_with_embedding(title: str, content: str) -> dict:
+def _create_document_with_embedding(
+    title: str,
+    content: str,
+    source: str = "manual",
+    source_filename: str | None = None,
+) -> dict:
     embedding = search_engine.encode_text(search_engine.build_document_text(title, content))
-    return add_document(title, content, embedding)
+    return add_document(title, content, embedding, source=source, source_filename=source_filename)
 
 
 @asynccontextmanager
@@ -171,7 +178,14 @@ async def import_documents(file: UploadFile = File(...)):
         if len(title) < 3 or len(content) < 10:
             skipped += 1
             continue
-        imported.append(_create_document_with_embedding(title, content))
+        imported.append(
+            _create_document_with_embedding(
+                title,
+                content,
+                source=item.get("source", "import"),
+                source_filename=item.get("source_filename", filename),
+            )
+        )
 
     return {
         "imported": len(imported),

@@ -17,6 +17,8 @@ class DocumentResponse(BaseModel):
     title: str
     content: str
     embedding_dimensions: int = 0
+    source: str = "manual"
+    source_filename: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
 

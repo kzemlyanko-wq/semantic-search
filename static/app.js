@@ -195,7 +195,10 @@ function renderDocuments(documents) {
     const meta = document.createElement("p");
     meta.className = "document-meta";
     const uploadedAt = doc.created_at ? new Date(doc.created_at).toLocaleString("ru-RU") : "дата неизвестна";
-    meta.textContent = `${doc.content.length} символов · embedding ${doc.embedding_dimensions} · ${uploadedAt}`;
+    const sourceText = doc.source === "import" && doc.source_filename
+      ? `импортирован из "${doc.source_filename}"`
+      : "документ создан вручную";
+    meta.textContent = `${doc.content.length} символов · embedding ${doc.embedding_dimensions} · ${uploadedAt} · ${sourceText}`;
 
     const actions = document.createElement("div");
     actions.className = "document-actions";
@@ -305,7 +308,17 @@ examples.addEventListener("click", (event) => {
 });
 
 refreshDocsBtn.addEventListener("click", loadDocuments);
-sortBySelect.addEventListener("change", loadDocuments);
+
+function updateSortOrderLabels() {
+  const isTitleSort = sortBySelect.value === "title";
+  sortOrderSelect.options[0].textContent = isTitleSort ? "От Я-А" : "Сначала новые";
+  sortOrderSelect.options[1].textContent = isTitleSort ? "От А-Я" : "Сначала старые";
+}
+
+sortBySelect.addEventListener("change", () => {
+  updateSortOrderLabels();
+  loadDocuments();
+});
 sortOrderSelect.addEventListener("change", loadDocuments);
 
 cancelEditBtn.addEventListener("click", () => {
@@ -434,4 +447,5 @@ reindexBtn.addEventListener("click", async () => {
   }
 });
 
+updateSortOrderLabels();
 loadDocuments();

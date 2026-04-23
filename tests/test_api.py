@@ -70,6 +70,8 @@ def test_add_update_delete_document_flow():
         )
         assert create_response.status_code == 200
         created = create_response.json()
+        assert created["source"] == "manual"
+        assert created["source_filename"] is None
 
         update_response = client.put(
             f"/documents/{created['id']}",
@@ -95,7 +97,7 @@ def test_import_txt_file():
             files={
                 "file": (
                     "test_instruction.txt",
-                    "Инструкция описывает порядок получения временного доступа к тестовому стенду.",
+                    "Порядок временного доступа\n\nИнструкция описывает порядок получения временного доступа к тестовому стенду.",
                     "text/plain",
                 )
             },
@@ -104,6 +106,9 @@ def test_import_txt_file():
     assert response.status_code == 200
     data = response.json()
     assert data["imported"] == 1
+    assert data["documents"][0]["title"] == "Порядок временного доступа"
+    assert data["documents"][0]["source"] == "import"
+    assert data["documents"][0]["source_filename"] == "test_instruction.txt"
     assert data["documents"][0]["embedding_dimensions"] == 384
 
 
@@ -137,4 +142,7 @@ def test_import_demo_csv_pdf_and_docx_files():
             assert response.status_code == 200, filename
             data = response.json()
             assert data["imported"] >= 1, filename
+            assert data["documents"][0]["source"] == "import"
+            assert data["documents"][0]["source_filename"] == filename
+            assert not data["documents"][0]["title"].endswith((".csv", ".pdf", ".docx"))
             assert data["documents"][0]["embedding_dimensions"] == 384
