@@ -75,6 +75,16 @@
             <h2>Список документов</h2>
             <button type="button" id="refreshDocsBtn" class="ghost-btn">Обновить</button>
           </div>
+          <div class="sort-row">
+            <select id="sortBySelect" aria-label="Поле сортировки">
+              <option value="created_at">По времени загрузки</option>
+              <option value="title">По имени</option>
+            </select>
+            <select id="sortOrderSelect" aria-label="Порядок сортировки">
+              <option value="desc">Сначала новые / Я-А</option>
+              <option value="asc">Сначала старые / А-Я</option>
+            </select>
+          </div>
           <div id="documentsStatus" class="status"></div>
           <div id="documentsList" class="documents-list"></div>
         </section>

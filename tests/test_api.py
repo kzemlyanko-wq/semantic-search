@@ -33,6 +33,23 @@ def test_documents_are_seeded():
     assert len(response.json()) >= 20
 
 
+def test_documents_can_be_sorted_by_title_and_upload_time():
+    with TestClient(app) as client:
+        by_title = client.get("/documents", params={"sort_by": "title", "sort_order": "asc"})
+        by_created_desc = client.get("/documents", params={"sort_by": "created_at", "sort_order": "desc"})
+        invalid = client.get("/documents", params={"sort_by": "unknown"})
+
+    assert by_title.status_code == 200
+    titles = [document["title"].lower() for document in by_title.json()]
+    assert titles == sorted(titles)
+
+    assert by_created_desc.status_code == 200
+    created_dates = [document["created_at"] for document in by_created_desc.json()]
+    assert created_dates == sorted(created_dates, reverse=True)
+
+    assert invalid.status_code == 400
+
+
 def test_search_validates_query_and_top_k():
     with TestClient(app) as client:
         empty_response = client.get("/search", params={"query": "   "})
@@ -100,10 +117,10 @@ def test_supported_import_formats_endpoint():
 
 def test_import_demo_csv_pdf_and_docx_files():
     files_to_check = [
-        ("office_instructions.csv", "text/csv"),
-        ("fire_safety.pdf", "application/pdf"),
+        ("офисные_инструкции.csv", "text/csv"),
+        ("пожарная_безопасность.pdf", "application/pdf"),
         (
-            "printer_support.docx",
+            "ремонт_принтера.docx",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ),
     ]

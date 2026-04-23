@@ -90,6 +90,13 @@ body {
   margin-bottom: 0;
 }
 
+.sort-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 14px;
+}
+
 .search-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 110px auto;
@@ -376,5 +383,9 @@ mark {
   .section-top {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .sort-row {
+    grid-template-columns: 1fr;
   }
 }

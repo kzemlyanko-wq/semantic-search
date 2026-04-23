@@ -112,8 +112,13 @@ def health_check():
 
 
 @app.get("/documents", response_model=list[DocumentResponse])
-def get_documents():
-    return [_to_document_response(document) for document in load_documents()]
+def get_documents(sort_by: str = "id", sort_order: str = "asc"):
+    if sort_by not in {"id", "title", "created_at", "updated_at"}:
+        raise HTTPException(status_code=400, detail="sort_by must be one of: id, title, created_at, updated_at")
+    if sort_order not in {"asc", "desc"}:
+        raise HTTPException(status_code=400, detail="sort_order must be asc or desc")
+    documents = load_documents(sort_by=sort_by, sort_order=sort_order)
+    return [_to_document_response(document) for document in documents]
 
 
 @app.get("/documents/{document_id}", response_model=DocumentResponse)

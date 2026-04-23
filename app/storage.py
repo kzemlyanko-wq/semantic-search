@@ -47,11 +47,24 @@ def ensure_storage() -> None:
         connection.commit()
 
 
-def load_documents() -> List[Dict]:
+def load_documents(sort_by: str = "id", sort_order: str = "asc") -> List[Dict]:
     ensure_storage()
+    allowed_sort_fields = {
+        "id": "id",
+        "title": "LOWER(title)",
+        "created_at": "created_at",
+        "updated_at": "updated_at",
+    }
+    order_by = allowed_sort_fields.get(sort_by, "id")
+    direction = "DESC" if sort_order.lower() == "desc" else "ASC"
+
     with _connect() as connection:
         rows = connection.execute(
-            "SELECT id, title, content, embedding, created_at, updated_at FROM documents ORDER BY id"
+            f"""
+            SELECT id, title, content, embedding, created_at, updated_at
+            FROM documents
+            ORDER BY {order_by} {direction}, id ASC
+            """
         ).fetchall()
     return [_row_to_document(row) for row in rows]
 

@@ -17,6 +17,8 @@ const documentCount = document.getElementById("documentCount");
 const documentsStatus = document.getElementById("documentsStatus");
 const documentsList = document.getElementById("documentsList");
 const refreshDocsBtn = document.getElementById("refreshDocsBtn");
+const sortBySelect = document.getElementById("sortBySelect");
+const sortOrderSelect = document.getElementById("sortOrderSelect");
 
 const importForm = document.getElementById("importForm");
 const fileInput = document.getElementById("fileInput");
@@ -192,7 +194,8 @@ function renderDocuments(documents) {
 
     const meta = document.createElement("p");
     meta.className = "document-meta";
-    meta.textContent = `${doc.content.length} символов · embedding ${doc.embedding_dimensions}`;
+    const uploadedAt = doc.created_at ? new Date(doc.created_at).toLocaleString("ru-RU") : "дата неизвестна";
+    meta.textContent = `${doc.content.length} символов · embedding ${doc.embedding_dimensions} · ${uploadedAt}`;
 
     const actions = document.createElement("div");
     actions.className = "document-actions";
@@ -234,7 +237,11 @@ async function loadDocuments() {
   setStatus(documentsStatus, "Загружаем список документов...");
 
   try {
-    const response = await fetch("/documents");
+    const params = new URLSearchParams({
+      sort_by: sortBySelect.value,
+      sort_order: sortOrderSelect.value
+    });
+    const response = await fetch(`/documents?${params.toString()}`);
     const data = await response.json();
 
     if (!response.ok) {
@@ -298,6 +305,8 @@ examples.addEventListener("click", (event) => {
 });
 
 refreshDocsBtn.addEventListener("click", loadDocuments);
+sortBySelect.addEventListener("change", loadDocuments);
+sortOrderSelect.addEventListener("change", loadDocuments);
 
 cancelEditBtn.addEventListener("click", () => {
   resetDocumentForm();
