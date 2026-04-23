@@ -61,7 +61,15 @@
         </section>
 
         <section class="card">
-          <h2>Импорт файлов</h2>
+          <div class="section-top">
+            <h2>Импорт файлов</h2>
+            <span
+              class="info-tooltip"
+              tabindex="0"
+              aria-label="Условия импорта документов"
+              data-tooltip="Поддерживаются .json, .txt, .md, .csv, .pdf и .docx. Для .txt/.md/.csv нужна UTF-8 кодировка. Заголовок должен быть не короче 3 символов, текст - не короче 10 символов. Для .txt/.md/.pdf/.docx заголовок берется из первой содержательной строки файла."
+            >i</span>
+          </div>
           <form id="importForm">
             <input type="file" id="fileInput" accept=".json,.txt,.md,.csv,.pdf,.docx" required />
             <button type="submit">Импортировать</button>
