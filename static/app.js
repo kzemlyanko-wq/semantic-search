@@ -372,7 +372,7 @@ importForm.addEventListener("submit", async (event) => {
 
   const file = fileInput.files[0];
   if (!file) {
-    setStatus(importStatus, "Выберите .json, .txt или .md файл", "error");
+    setStatus(importStatus, "Выберите .json, .txt, .md, .csv, .pdf или .docx файл", "error");
     return;
   }
 

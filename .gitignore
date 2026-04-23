@@ -14,6 +14,7 @@ venv/
 .vscode/
 *.log
 *.docx
+!demo_uploads/*.docx
 
 data/documents.json
 data/documents.sqlite3

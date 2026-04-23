@@ -1,12 +1,11 @@
-import json
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import STATIC_DIR, get_legacy_documents_path, get_sample_documents_path
+from app.document_parser import SUPPORTED_IMPORT_FORMATS, parse_uploaded_documents
 from app.schemas import (
     DocumentCreate,
     DocumentResponse,
@@ -48,6 +47,8 @@ def _load_seed_documents() -> list[dict]:
     for path in (get_legacy_documents_path(), get_sample_documents_path()):
         if path.exists():
             with path.open("r", encoding="utf-8") as file:
+                import json
+
                 documents = json.load(file)
             if isinstance(documents, list):
                 return documents
@@ -75,24 +76,6 @@ def ensure_document_embeddings(force: bool = False) -> int:
             reindexed += 1
 
     return reindexed
-
-
-def _parse_json_documents(raw_text: str) -> list[dict]:
-    payload = json.loads(raw_text)
-    if isinstance(payload, dict):
-        payload = payload.get("documents", [])
-    if not isinstance(payload, list):
-        raise ValueError("JSON must contain a list of documents")
-
-    documents = []
-    for item in payload:
-        if not isinstance(item, dict):
-            continue
-        title = str(item.get("title", "")).strip()
-        content = str(item.get("content", "")).strip()
-        if title and content:
-            documents.append({"title": title, "content": content})
-    return documents
 
 
 def _create_document_with_embedding(title: str, content: str) -> dict:
@@ -168,24 +151,10 @@ def remove_document(document_id: int):
 @app.post("/documents/import", response_model=ImportResponse)
 async def import_documents(file: UploadFile = File(...)):
     raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="Uploaded file is empty")
-
     filename = file.filename or "document.txt"
-    suffix = Path(filename).suffix.lower()
 
     try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise HTTPException(status_code=400, detail="File must be UTF-8 encoded") from exc
-
-    try:
-        if suffix == ".json":
-            items = _parse_json_documents(text)
-        elif suffix in {".txt", ".md"}:
-            items = [{"title": Path(filename).stem.replace("_", " "), "content": text.strip()}]
-        else:
-            raise HTTPException(status_code=400, detail="Supported formats: .json, .txt, .md")
+        items = parse_uploaded_documents(filename, raw)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -204,6 +173,11 @@ async def import_documents(file: UploadFile = File(...)):
         "skipped": skipped,
         "documents": [_to_document_response(document) for document in imported],
     }
+
+
+@app.get("/documents/import/formats")
+def get_supported_import_formats():
+    return {"formats": sorted(SUPPORTED_IMPORT_FORMATS)}
 
 
 @app.post("/reindex", response_model=ReindexResponse)

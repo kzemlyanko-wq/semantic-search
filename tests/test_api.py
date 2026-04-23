@@ -14,6 +14,9 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 
+ROOT_DIR = Path(__file__).resolve().parents[1]
+
+
 def test_health_endpoint():
     with TestClient(app) as client:
         response = client.get("/health")
@@ -85,3 +88,36 @@ def test_import_txt_file():
     data = response.json()
     assert data["imported"] == 1
     assert data["documents"][0]["embedding_dimensions"] == 384
+
+
+def test_supported_import_formats_endpoint():
+    with TestClient(app) as client:
+        response = client.get("/documents/import/formats")
+
+    assert response.status_code == 200
+    assert set(response.json()["formats"]) >= {".json", ".txt", ".md", ".csv", ".pdf", ".docx"}
+
+
+def test_import_demo_csv_pdf_and_docx_files():
+    files_to_check = [
+        ("office_instructions.csv", "text/csv"),
+        ("fire_safety.pdf", "application/pdf"),
+        (
+            "printer_support.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+    ]
+
+    with TestClient(app) as client:
+        for filename, content_type in files_to_check:
+            path = ROOT_DIR / "demo_uploads" / filename
+            with path.open("rb") as file:
+                response = client.post(
+                    "/documents/import",
+                    files={"file": (filename, file, content_type)},
+                )
+
+            assert response.status_code == 200, filename
+            data = response.json()
+            assert data["imported"] >= 1, filename
+            assert data["documents"][0]["embedding_dimensions"] == 384

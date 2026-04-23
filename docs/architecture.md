@@ -29,6 +29,7 @@ JSON-ответ API и карточки результатов в UI
 ## Основные модули
 
 - `app/main.py` - FastAPI-приложение, endpoints, импорт документов, переиндексация.
+- `app/document_parser.py` - извлечение текста из JSON, TXT, MD, CSV, PDF и DOCX.
 - `app/storage.py` - SQLite-хранилище документов и embeddings.
 - `app/search_engine.py` - векторизация, cosine similarity, гибридное ранжирование и объясняющие фрагменты.
 - `app/schemas.py` - Pydantic-схемы запросов и ответов.

@@ -12,7 +12,7 @@
 - стартовый набор из 100 синтетических корпоративных инструкций;
 - API на FastAPI со Swagger-документацией;
 - веб-интерфейс для поиска, добавления, редактирования и удаления документов;
-- импорт `.json`, `.txt`, `.md` файлов;
+- импорт `.json`, `.txt`, `.md`, `.csv`, `.pdf`, `.docx` файлов;
 - переиндексация базы через API и UI;
 - автотесты API и проверки качества поиска;
 - Dockerfile и GitHub Actions workflow.
@@ -99,7 +99,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 | `POST` | `/add-document` | Добавление документа |
 | `PUT` | `/documents/{id}` | Редактирование документа |
 | `DELETE` | `/documents/{id}` | Удаление документа |
-| `POST` | `/documents/import` | Импорт `.json`, `.txt`, `.md` |
+| `POST` | `/documents/import` | Импорт `.json`, `.txt`, `.md`, `.csv`, `.pdf`, `.docx` |
+| `GET` | `/documents/import/formats` | Список поддерживаемых форматов |
 | `POST` | `/reindex` | Пересчет embeddings |
 | `GET` | `/search` | Семантический поиск |
 
@@ -163,6 +164,24 @@ data/documents.sqlite3
 
 Она не коммитится в git, потому что это runtime-данные.
 
+## Импорт документов
+
+Через интерфейс и endpoint `/documents/import` можно загрузить:
+
+- `.txt` и `.md` - один файл превращается в один документ, название файла становится заголовком;
+- `.json` - список документов с полями `title` и `content`;
+- `.csv` - таблица с колонками `title`/`content` или русскими аналогами `заголовок`/`текст`;
+- `.pdf` - текст извлекается из страниц PDF;
+- `.docx` - текст извлекается из абзацев и таблиц Word-документа.
+
+Демонстрационные файлы для загрузки лежат в:
+
+```text
+demo_uploads/
+```
+
+В папке есть примеры разных форматов: `txt`, `md`, `json`, `csv`, `pdf`, `docx`.
+
 ## Тесты
 
 ```bash
@@ -175,7 +194,7 @@ pytest -q
 - автозаполнение базы из `sample_documents.json`;
 - валидация `/search`;
 - добавление, редактирование и удаление документа;
-- импорт `.txt`;
+- импорт `.txt`, `.csv`, `.pdf`, `.docx`;
 - качество поиска на демо-запросах;
 - наличие `vector_score`, `lexical_score` и итогового hybrid `score`.
 
@@ -190,6 +209,8 @@ app/
   storage.py        SQLite-хранилище документов
 data/
   sample_documents.json
+demo_uploads/
+  Примеры файлов для проверки импорта
 docs/
   architecture.md
   screenshots/
