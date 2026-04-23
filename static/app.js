@@ -23,7 +23,6 @@ const sortOrderSelect = document.getElementById("sortOrderSelect");
 const importForm = document.getElementById("importForm");
 const fileInput = document.getElementById("fileInput");
 const importStatus = document.getElementById("importStatus");
-const reindexBtn = document.getElementById("reindexBtn");
 
 function setStatus(element, message, type = "info") {
   element.textContent = message;
@@ -423,27 +422,6 @@ importForm.addEventListener("submit", async (event) => {
     setStatus(importStatus, error.message, "error");
   } finally {
     setLoading(submitButton, false);
-  }
-});
-
-reindexBtn.addEventListener("click", async () => {
-  setStatus(importStatus, "Пересчитываем embeddings для всей базы...");
-  setLoading(reindexBtn, true, "Индексация...");
-
-  try {
-    const response = await fetch("/reindex", { method: "POST" });
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.detail || "Ошибка переиндексации");
-    }
-
-    setStatus(importStatus, `Переиндексировано документов: ${data.reindexed}`, "success");
-    await loadDocuments();
-  } catch (error) {
-    setStatus(importStatus, error.message, "error");
-  } finally {
-    setLoading(reindexBtn, false);
   }
 });
 
