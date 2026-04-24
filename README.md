@@ -1,34 +1,118 @@
-# Система семантического поиска по базе знаний компании
+# Система семантического поиска по базе знаний
 
-Веб-сервис для поиска корпоративных инструкций по смыслу, а не только по точному совпадению слов. Пользователь вводит запрос на естественном языке, например `где поесть`, `хочу в отпуск` или `сломался принтер`, а система возвращает наиболее релевантные документы из базы знаний.
+ML/Backend-проект для поиска корпоративных инструкций по смыслу, а не только по точному совпадению слов.
 
-![Демо интерфейса](docs/screenshots/search-demo.png)
+Пользователь формулирует запрос в свободной форме, например `где поесть`, `хочу в отпуск`, `сломался принтер` или `как подключиться из дома`, а система возвращает наиболее релевантные документы из локальной базы знаний.
 
-## Возможности
+Репозиторий поддерживается в demo-ready состоянии: стартовый корпус, benchmark-запросы, evaluation script, Docker-конфигурация и автотесты уже входят в репозиторий, поэтому проект можно запускать сразу после клонирования.
+
+## Кратко о проекте
+
+- `Задача`: быстрый поиск нужных регламентов и инструкций в корпоративной базе знаний без знания точных названий документов.
+- `ML-ядро`: multilingual embeddings + chunk-based indexing + hybrid retrieval.
+- `Backend`: FastAPI API, импорт документов, переиндексация, quality endpoints.
+- `Хранилище`: SQLite с хранением документов, document embeddings и chunk embeddings.
+- `Интерфейс`: локальный веб-интерфейс для поиска, управления корпусом и просмотра метрик качества.
+- `Поставка`: Python app, REST API, Docker image, pytest, GitHub Actions.
+
+## Ключевые метрики
+
+Текущий benchmark-результат на встроенном наборе из `10` запросов и `100` документов:
+
+- `MRR = 0.925`
+- `hit rate@1 = 0.9`
+- `hit rate@3 = 0.9`
+- `hit rate@5 = 1.0`
+- `recall@3 = 0.8167`
+- `recall@5 = 0.9167`
+
+Короткая интерпретация:
+
+- В `90%` benchmark-запросов релевантный документ находится сразу на первом месте.
+- В `100%` запросов хотя бы один релевантный документ попадает в top-5.
+- Средняя позиция первого правильного результата близка к первой, что подтверждает высокий `MRR`.
+
+Полный расчет метрик можно воспроизвести локально через `python scripts/evaluate_search.py`.
+
+## Почему проект сильный
+
+- Проект не ограничивается простым embedding search и использует двухуровневый retrieval: по целому документу и по лучшему смысловому чанку.
+- У качества поиска есть измеримая оценка, а не только демонстрация интерфейса.
+- В одном репозитории собраны данные, retrieval logic, API, evaluation layer, UI, Docker и автоматические тесты.
+- Архитектура воспроизводима локально и подходит для демонстрации как ML-, так и backend-компетенций.
+- Репозиторий можно запускать без ручной подготовки базы: стартовый корпус и benchmark-набор уже входят в проект.
+- Публикуемые метрики честны для текущего состояния репозитория и считаются на отдельном benchmark-наборе запросов.
+
+## Архитектура
+
+1. Индексация документов
+   Документ сохраняется в SQLite и представляется на двух уровнях:
+   - embedding всего документа;
+   - embeddings отдельных смысловых чанков.
+
+2. Векторизация
+   Для документов и запросов используется `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`.
+
+3. Гибридное ранжирование
+   Итоговый score объединяет:
+   - semantic score по документу;
+   - semantic score по лучшему чанку;
+   - lexical score по словам, простому стеммингу и доменным синонимам.
+
+4. Inference layer
+   FastAPI-сервис отдает результаты поиска, CRUD-операции над документами, импорт файлов, переиндексацию и benchmark-метрики.
+
+Ключевые модули:
+
+- [app/main.py](./app/main.py) — lifecycle приложения, API endpoints, импорт, переиндексация, quality endpoints.
+- [app/search_engine.py](./app/search_engine.py) — embeddings, chunking, ranking и benchmark evaluation.
+- [app/storage.py](./app/storage.py) — SQLite-хранилище документов и чанков.
+- [app/document_parser.py](./app/document_parser.py) — импорт JSON, TXT, MD, CSV, PDF и DOCX.
+- [docs/architecture.md](./docs/architecture.md) — подробное описание архитектуры.
+
+## Почему выбрано именно такое решение
+
+- `sentence-transformers` дает сильный baseline для мультиязычного semantic search без отдельного обучения модели.
+- chunk-based indexing помогает находить релевантные документы по локальному фрагменту, а не только по всему тексту.
+- hybrid ranking стабилизирует короткие бытовые запросы, где одного cosine similarity часто недостаточно.
+- SQLite подходит для локального demo-ready проекта: база проста, воспроизводима и не требует внешней инфраструктуры.
+- FastAPI дает удобный API-слой и встроенную Swagger-документацию для демонстрации проекта.
+
+## Что умеет проект
 
 - семантический поиск на базе `sentence-transformers`;
-- hybrid ranking: `cosine similarity` + лексический сигнал по словам и доменным синонимам;
-- SQLite-хранилище документов и embeddings;
-- стартовый набор из 100 синтетических корпоративных инструкций;
-- API на FastAPI со Swagger-документацией;
-- веб-интерфейс для поиска, добавления, редактирования и удаления документов;
-- сортировка списка документов по имени и времени загрузки;
-- пометка источника документа: создан вручную или импортирован из конкретного файла;
-- импорт `.json`, `.txt`, `.md`, `.csv`, `.pdf`, `.docx` файлов;
-- переиндексация базы через API и UI;
-- автотесты API и проверки качества поиска;
-- Dockerfile и GitHub Actions workflow.
+- chunk-based indexing с overlap между смысловыми фрагментами;
+- hybrid ranking: semantic score + lexical score;
+- объяснимые результаты: matched terms, best chunk, semantic spans;
+- FastAPI API со Swagger-документацией;
+- веб-интерфейс для поиска, добавления, редактирования, удаления и импорта документов;
+- импорт `.json`, `.txt`, `.md`, `.csv`, `.pdf`, `.docx`;
+- локальная SQLite-база с document embeddings и chunk embeddings;
+- benchmark-оценка качества поиска с `precision@k`, `recall@k`, `hit rate@k`, `MRR`;
+- Docker-сборка и GitHub Actions workflow.
 
-## Стек
+## Структура репозитория
 
-- Python 3.11
-- FastAPI
-- Sentence Transformers
-- scikit-learn
-- SQLite
-- HTML/CSS/JavaScript
-- Pytest
-- Docker
+- [app](./app) — код API, retrieval logic, storage и схемы.
+- [data/sample_documents.json](./data/sample_documents.json) — стартовый корпус синтетических корпоративных инструкций.
+- [data/evaluation_queries.json](./data/evaluation_queries.json) — benchmark-запросы для оценки качества поиска.
+- [demo_uploads](./demo_uploads) — демонстрационные файлы для проверки импорта.
+- [docs/architecture.md](./docs/architecture.md) — описание архитектуры.
+- [scripts/download_model.py](./scripts/download_model.py) — предварительное кэширование модели.
+- [scripts/reindex.py](./scripts/reindex.py) — полная переиндексация документов.
+- [scripts/evaluate_search.py](./scripts/evaluate_search.py) — локальный расчет benchmark-метрик.
+- [tests](./tests) — API и retrieval quality tests.
+- [.github/workflows/tests.yml](./.github/workflows/tests.yml) — CI-проверка через GitHub Actions.
+
+## Контроль качества
+
+- Тесты: `pytest -q`
+- Benchmark-оценка: `python scripts/evaluate_search.py`
+- Переиндексация: `python scripts/reindex.py`
+- Скачивание модели: `python scripts/download_model.py`
+- Сборка Docker-образа: `docker build -t semantic-search .`
+
+GitHub Actions в текущем репозитории запускает установку зависимостей, загрузку модели и `pytest`.
 
 ## Быстрый запуск
 
@@ -36,40 +120,36 @@
 python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt
-```
-
-Перед первым offline-запуском скачайте модель:
-
-```bash
 python scripts/download_model.py
-```
-
-Запуск приложения:
-
-```bash
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Откройте:
+После запуска открой:
 
-```text
-http://127.0.0.1:8000
-```
+- `http://127.0.0.1:8000`
+- `http://127.0.0.1:8000/docs`
 
-Swagger:
-
-```text
-http://127.0.0.1:8000/docs
-```
-
-## Docker
+## Запуск через Docker
 
 ```bash
-docker build -t semantic-search-mvp .
-docker run --rm -p 8000:8000 semantic-search-mvp
+docker build -t semantic-search .
+docker run --rm -p 8000:8000 semantic-search
 ```
 
-Во время сборки Docker образ скачивает модель и затем запускает приложение в offline-режиме.
+Если модель еще не закеширована локально, первый запуск контейнера может занять заметно больше времени: приложение скачивает `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` перед тем, как начнет стабильно отвечать по HTTP.
+
+Чтобы подготовить образ с заранее прогретой моделью:
+
+```bash
+docker build --build-arg PRELOAD_MODEL=1 -t semantic-search .
+docker run --rm -p 8000:8000 semantic-search
+```
+
+Проверка готовности API:
+
+```bash
+curl http://127.0.0.1:8000/health
+```
 
 ## Переменные окружения
 
@@ -81,13 +161,17 @@ SEMANTIC_SEARCH_OFFLINE=1
 SEMANTIC_SEARCH_DB=data/documents.sqlite3
 SEMANTIC_SEARCH_VECTOR_WEIGHT=0.72
 SEMANTIC_SEARCH_LEXICAL_WEIGHT=0.28
+SEMANTIC_SEARCH_CHUNK_VECTOR_WEIGHT=0.62
+SEMANTIC_SEARCH_DOCUMENT_VECTOR_WEIGHT=0.38
+SEMANTIC_SEARCH_CHUNK_SIZE_WORDS=56
+SEMANTIC_SEARCH_CHUNK_OVERLAP_WORDS=14
 ```
 
-Если модель еще не скачана локально, можно временно запустить с:
+Если модель еще не скачана локально, можно один раз разрешить online-загрузку:
 
 ```bash
 set SEMANTIC_SEARCH_OFFLINE=0
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+python scripts/download_model.py
 ```
 
 ## API
@@ -101,172 +185,35 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 | `POST` | `/add-document` | Добавление документа |
 | `PUT` | `/documents/{id}` | Редактирование документа |
 | `DELETE` | `/documents/{id}` | Удаление документа |
-| `POST` | `/documents/import` | Импорт `.json`, `.txt`, `.md`, `.csv`, `.pdf`, `.docx` |
-| `GET` | `/documents/import/formats` | Список поддерживаемых форматов |
-| `POST` | `/reindex` | Пересчет embeddings |
+| `POST` | `/documents/import` | Импорт документов из файла |
+| `GET` | `/documents/import/formats` | Поддерживаемые форматы |
+| `POST` | `/reindex` | Полная переиндексация документов и чанков |
 | `GET` | `/search` | Семантический поиск |
+| `GET` | `/search/metrics` | Метрики качества поиска на benchmark-наборе |
 
-Пример поиска:
-
-```http
-GET /search?query=где поесть&top_k=5
-```
-
-Пример добавления документа:
-
-```json
-{
-  "title": "Как получить доступ к системе",
-  "content": "Для получения доступа сотрудник должен создать заявку..."
-}
-```
-
-Список документов можно сортировать:
+Пример:
 
 ```http
-GET /documents?sort_by=title&sort_order=asc
-GET /documents?sort_by=created_at&sort_order=desc
+GET /search?query=как подключиться из дома&top_k=5
 ```
-
-Поддерживаемые значения:
-
-- `sort_by`: `id`, `title`, `created_at`, `updated_at`;
-- `sort_order`: `asc`, `desc`.
-
-## Как работает поиск
-
-1. Заголовок и текст документа объединяются в одну строку.
-2. `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` превращает текст в embedding.
-3. Embedding сохраняется в SQLite рядом с документом.
-4. Запрос пользователя тоже превращается в embedding.
-5. Система считает `cosine similarity` между запросом и документами.
-6. Дополнительно считается лексический score по словам, простым основам и доменным синонимам.
-7. Итоговый `score` сортирует документы по релевантности.
-
-Подробная схема: [docs/architecture.md](docs/architecture.md).
-
-## Демо-запросы
-
-Эти запросы покрыты quality-тестами:
-
-- `где поесть`;
-- `хочу в отпуск`;
-- `сломался принтер`;
-- `забыл пароль`;
-- `нужен пропуск для гостя`;
-- `как подключиться из дома`;
-- `подозрительное письмо`;
-- `нужна справка с работы`;
-- `как оформить командировку`;
-- `что делать при пожаре`.
-
-## Данные
-
-Стартовый датасет находится в:
-
-```text
-data/sample_documents.json
-```
-
-В нем 100 синтетических корпоративных инструкций: отпуск, командировки, столовая, техника, доступы, VPN, информационная безопасность, HR-документы, пожарная безопасность и офисные заявки.
-
-Рабочая база создается автоматически:
-
-```text
-data/documents.sqlite3
-```
-
-Она не коммитится в git, потому что это runtime-данные.
 
 ## Импорт документов
 
-Через интерфейс и endpoint `/documents/import` можно загрузить:
+Поддерживаются:
 
-- `.txt` и `.md` - один файл превращается в один документ, название файла становится заголовком;
-- `.json` - список документов с полями `title` и `content`;
-- `.csv` - таблица с колонками `title`/`content` или русскими аналогами `заголовок`/`текст`;
-- `.pdf` - текст извлекается из страниц PDF;
-- `.docx` - текст извлекается из абзацев и таблиц Word-документа.
+- `.txt`, `.md` — один файл становится одним документом;
+- `.json` — список объектов с `title` и `content`;
+- `.csv` — таблица с колонками `title/content` или русскими аналогами;
+- `.pdf` — извлечение текста со страниц PDF;
+- `.docx` — извлечение текста из абзацев и таблиц Word.
 
-Для `.txt`, `.md`, `.pdf` и `.docx` заголовок берется из первой содержательной строки файла. Например, если markdown-файл начинается с `# Как получить справку`, документ получит заголовок `Как получить справку`, а не имя файла.
+После импорта документ сразу индексируется: строится embedding всего документа и embeddings для смысловых чанков.
 
-У каждого документа сохраняется источник:
+## Воспроизводимость
 
-- `документ создан вручную`;
-- `импортирован из "название_файла.ext"`.
-
-Демонстрационные файлы для загрузки лежат в:
-
-```text
-demo_uploads/
-```
-
-В папке есть примеры разных форматов: `txt`, `md`, `json`, `csv`, `pdf`, `docx`.
-Все демонстрационные файлы и их содержимое подготовлены на русском языке.
-
-## Тесты
-
-```bash
-pytest -q
-```
-
-Что проверяется:
-
-- `/health`;
-- автозаполнение базы из `sample_documents.json`;
-- валидация `/search`;
-- добавление, редактирование и удаление документа;
-- импорт `.txt`, `.csv`, `.pdf`, `.docx`;
-- качество поиска на демо-запросах;
-- наличие `vector_score`, `lexical_score` и итогового hybrid `score`.
-
-## Структура проекта
-
-```text
-app/
-  config.py         Настройки путей, модели и весов ранжирования
-  main.py           FastAPI endpoints и lifecycle приложения
-  schemas.py        Pydantic-схемы API
-  search_engine.py  Embeddings, cosine similarity, hybrid ranking
-  storage.py        SQLite-хранилище документов
-data/
-  sample_documents.json
-demo_uploads/
-  Примеры файлов для проверки импорта
-docs/
-  architecture.md
-  screenshots/
-scripts/
-  download_model.py
-  reindex.py
-static/
-  index.html
-  app.js
-  styles.css
-tests/
-  test_api.py
-  test_search_quality.py
-```
-
-## Соответствие кейсу
-
-- Показ 1: есть синтетический набор данных и выбран NLP-стек.
-- Показ 2: работает сохранение документов в базе.
-- Показ 3: реализованы embeddings, cosine similarity и semantic search API.
-- Показ 4: есть браузерный интерфейс.
-- Финальный продукт: есть CRUD, импорт, SQLite, tests, Docker и документация.
-
-## Ограничения
-
-- Модель не обучалась на внутренних документах конкретной компании.
-- Доменный словарь синонимов небольшой и сделан под демонстрационный датасет.
-- Нет полноценной авторизации администратора.
-- SQLite подходит для учебного проекта и небольшого объема данных; для большой базы знаний лучше подключить Qdrant, ChromaDB, FAISS или PostgreSQL + pgvector.
-
-## Следующие улучшения
-
-- добавить авторизацию администратора;
-- вынести embeddings в Qdrant/ChromaDB/FAISS;
-- добавить загрузку PDF/DOCX;
-- добавить web-deploy на Render/Railway/Fly.io;
-- добавить метрики качества поиска: recall@k, MRR, precision@k.
+- Python-зависимости зафиксированы в [requirements.txt](./requirements.txt).
+- Пути к данным и runtime-настройки централизованы в [app/config.py](./app/config.py).
+- Стартовый корпус хранится в [data/sample_documents.json](./data/sample_documents.json).
+- Benchmark-запросы хранятся в [data/evaluation_queries.json](./data/evaluation_queries.json).
+- Поведение переводов строк нормализовано через [.gitattributes](./.gitattributes).
+- Runtime-база `data/documents.sqlite3` не коммитится в git и создается автоматически.

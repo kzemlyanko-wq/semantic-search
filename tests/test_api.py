@@ -120,6 +120,18 @@ def test_supported_import_formats_endpoint():
     assert set(response.json()["formats"]) >= {".json", ".txt", ".md", ".csv", ".pdf", ".docx"}
 
 
+def test_search_metrics_endpoint():
+    with TestClient(app) as client:
+        response = client.get("/search/metrics")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["benchmark_queries"] >= 10
+    assert data["indexed_documents"] >= 20
+    assert any(metric["k"] == 3 and metric["value"] >= 0.8 for metric in data["hit_rate_at_k"])
+    assert data["mrr"] > 0.8
+
+
 def test_import_demo_csv_pdf_and_docx_files():
     files_to_check = [
         ("офисные_инструкции.csv", "text/csv"),

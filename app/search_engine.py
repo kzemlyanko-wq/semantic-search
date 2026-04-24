@@ -1,13 +1,26 @@
-from typing import Dict, List
 import os
 import re
+from typing import Dict, List
 
-from app.config import LEXICAL_WEIGHT, MODEL_NAME, MODEL_OFFLINE, VECTOR_WEIGHT
+import numpy as np
+
+from app.config import (
+    CHUNK_OVERLAP_WORDS,
+    CHUNK_SIZE_WORDS,
+    CHUNK_VECTOR_WEIGHT,
+    DOCUMENT_VECTOR_WEIGHT,
+    LEXICAL_WEIGHT,
+    MODEL_NAME,
+    MODEL_OFFLINE,
+    VECTOR_WEIGHT,
+)
+
 
 if MODEL_OFFLINE:
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+    os.environ.setdefault("HF_DATASETS_OFFLINE", "1")
 
-import numpy as np
 from sentence_transformers import SentenceTransformer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -57,7 +70,7 @@ class SemanticSearchEngine:
         try:
             self.model = SentenceTransformer(model_name, local_files_only=local_files_only)
         except Exception as exc:
-            mode = "локальном кеше" if local_files_only else "Hugging Face"
+            mode = "локального кеша" if local_files_only else "Hugging Face"
             raise RuntimeError(
                 f"Не удалось загрузить модель {model_name} из {mode}. "
                 "Запустите scripts/download_model.py или установите SEMANTIC_SEARCH_OFFLINE=0 "
@@ -65,13 +78,70 @@ class SemanticSearchEngine:
             ) from exc
 
     def encode_text(self, text: str) -> List[float]:
-        embedding = self.model.encode([text], convert_to_numpy=True)[0]
-        return [round(float(value), 6) for value in embedding]
+        return self.encode_texts([text])[0]
+
+    def encode_texts(self, texts: List[str]) -> List[List[float]]:
+        if not texts:
+            return []
+        embeddings = self.model.encode(texts, convert_to_numpy=True)
+        return [[round(float(value), 6) for value in embedding] for embedding in embeddings]
 
     def build_document_text(self, title: str, content: str) -> str:
         return f"{title.strip()}. {content.strip()}"
 
-    def _build_preview(self, text: str, max_len: int = 220) -> str:
+    def split_into_chunks(self, title: str, content: str) -> List[str]:
+        text = self.build_document_text(title, content)
+        normalized_text = re.sub(r"\s+", " ", text).strip()
+        if not normalized_text:
+            return []
+
+        sentences = [chunk.strip() for chunk in re.split(r"(?<=[.!?])\s+", normalized_text) if chunk.strip()]
+        if not sentences:
+            sentences = [normalized_text]
+
+        chunks: List[str] = []
+        current_words: List[str] = []
+
+        for sentence in sentences:
+            sentence_words = sentence.split()
+            if len(sentence_words) >= CHUNK_SIZE_WORDS:
+                if current_words:
+                    chunks.append(" ".join(current_words))
+                    current_words = []
+                for start in range(0, len(sentence_words), max(CHUNK_SIZE_WORDS - CHUNK_OVERLAP_WORDS, 1)):
+                    piece = sentence_words[start:start + CHUNK_SIZE_WORDS]
+                    if len(piece) >= 8:
+                        chunks.append(" ".join(piece))
+                continue
+
+            projected_size = len(current_words) + len(sentence_words)
+            if current_words and projected_size > CHUNK_SIZE_WORDS:
+                chunks.append(" ".join(current_words))
+                overlap = current_words[-CHUNK_OVERLAP_WORDS:] if CHUNK_OVERLAP_WORDS > 0 else []
+                current_words = overlap + sentence_words
+            else:
+                current_words.extend(sentence_words)
+
+        if current_words:
+            chunks.append(" ".join(current_words))
+
+        return list(dict.fromkeys(chunk.strip() for chunk in chunks if len(chunk.split()) >= 6))
+
+    def index_document(self, title: str, content: str) -> Dict:
+        document_text = self.build_document_text(title, content)
+        document_embedding = self.encode_text(document_text)
+        chunk_texts = self.split_into_chunks(title, content)
+        chunk_embeddings = self.encode_texts(chunk_texts)
+        chunks = [
+            {"chunk_index": index, "content": chunk_text, "embedding": chunk_embedding}
+            for index, (chunk_text, chunk_embedding) in enumerate(zip(chunk_texts, chunk_embeddings))
+        ]
+        return {
+            "document_embedding": document_embedding,
+            "chunks": chunks,
+        }
+
+    def _build_preview(self, text: str, max_len: int = 120) -> str:
         text = " ".join(text.split())
         if len(text) <= max_len:
             return text
@@ -127,50 +197,20 @@ class SemanticSearchEngine:
 
         return min(score / max(len(terms) * 0.9, 1.0), 1.0)
 
-    def _build_semantic_chunks(self, document: Dict) -> List[str]:
-        text = f"{document['title']}. {document['content']}"
-        sentences = [chunk.strip() for chunk in re.split(r"(?<=[.!?])\s+", text) if chunk.strip()]
-        chunks = []
-
-        for sentence in sentences:
-            words = sentence.split()
-            if len(words) <= 14:
-                chunks.append(sentence)
-                continue
-
-            for start in range(0, len(words), 8):
-                chunk = " ".join(words[start:start + 12]).strip(" ,.;:")
-                if len(chunk.split()) >= 3:
-                    chunks.append(chunk)
-
-        return list(dict.fromkeys(chunks))
-
-    def _find_semantic_spans(
-        self,
-        query_embedding: np.ndarray,
-        document: Dict,
-        document_score: float,
-        limit: int = 2,
-    ) -> List[str]:
-        if document_score < 0.28:
+    def _build_semantic_spans(self, query_embedding: np.ndarray, document: Dict, semantic_score: float) -> List[str]:
+        chunks = document.get("chunks") or []
+        if semantic_score < 0.24 or not chunks:
             return []
 
-        chunks = self._build_semantic_chunks(document)
-        if not chunks:
-            return []
-
-        chunk_embeddings = self.model.encode(chunks, convert_to_numpy=True)
+        chunk_embeddings = np.array([chunk["embedding"] for chunk in chunks], dtype=np.float32)
         similarities = cosine_similarity(query_embedding, chunk_embeddings)[0]
         ranked_indices = np.argsort(similarities)[::-1]
-        min_score = max(0.32, document_score + 0.03)
 
-        spans = []
-        for idx in ranked_indices:
-            if similarities[idx] < min_score:
-                break
-            spans.append(chunks[idx])
-            if len(spans) >= limit:
-                break
+        spans: List[str] = []
+        for idx in ranked_indices[:2]:
+            span = chunks[idx]["content"].strip()
+            if similarities[idx] >= max(semantic_score - 0.04, 0.26):
+                spans.append(span)
 
         return spans
 
@@ -179,42 +219,117 @@ class SemanticSearchEngine:
             return []
 
         query_embedding = self.model.encode([query], convert_to_numpy=True)
-        doc_embeddings = np.array(
-            [
-                doc["embedding"]
-                if doc.get("embedding")
-                else self.encode_text(self.build_document_text(doc["title"], doc["content"]))
-                for doc in documents
-            ],
-            dtype=np.float32,
-        )
-
-        vector_scores = cosine_similarity(query_embedding, doc_embeddings)[0]
-        lexical_scores = np.array(
-            [self._lexical_score(query, document) for document in documents],
-            dtype=np.float32,
-        )
-        final_scores = (VECTOR_WEIGHT * vector_scores) + (LEXICAL_WEIGHT * lexical_scores)
-        ranked_indices = np.argsort(final_scores)[::-1][:top_k]
-
         results = []
-        for idx in ranked_indices:
-            doc = documents[idx]
-            vector_score = float(vector_scores[idx])
-            lexical_score = float(lexical_scores[idx])
-            final_score = float(final_scores[idx])
+
+        for document in documents:
+            document_embedding = np.array(
+                [document["embedding"]] if document.get("embedding") else [self.encode_text(self.build_document_text(document["title"], document["content"]))],
+                dtype=np.float32,
+            )
+            document_vector_score = float(cosine_similarity(query_embedding, document_embedding)[0][0])
+
+            chunks = document.get("chunks") or []
+            if chunks:
+                chunk_embeddings = np.array([chunk["embedding"] for chunk in chunks], dtype=np.float32)
+                chunk_scores = cosine_similarity(query_embedding, chunk_embeddings)[0]
+                best_chunk_index = int(np.argmax(chunk_scores))
+                chunk_score = float(chunk_scores[best_chunk_index])
+                best_chunk = chunks[best_chunk_index]["content"]
+            else:
+                chunk_score = document_vector_score
+                best_chunk = None
+
+            vector_score = (CHUNK_VECTOR_WEIGHT * chunk_score) + (DOCUMENT_VECTOR_WEIGHT * document_vector_score)
+            lexical_score = float(self._lexical_score(query, document))
+            final_score = (VECTOR_WEIGHT * vector_score) + (LEXICAL_WEIGHT * lexical_score)
+            semantic_spans = self._build_semantic_spans(query_embedding, document, vector_score)
+            preview_source = best_chunk or document["content"]
+
             results.append(
                 {
-                    "id": doc["id"],
-                    "title": doc["title"],
-                    "content_preview": self._build_preview(doc["content"]),
-                    "content": doc["content"],
-                    "score": round(final_score, 4),
-                    "vector_score": round(vector_score, 4),
-                    "lexical_score": round(lexical_score, 4),
-                    "matched_terms": self._find_matched_terms(query, doc),
-                    "semantic_spans": self._find_semantic_spans(query_embedding, doc, vector_score),
+                    "id": document["id"],
+                    "title": document["title"],
+                    "content_preview": self._build_preview(preview_source),
+                    "content": document["content"],
+                    "score": round(float(final_score), 4),
+                    "vector_score": round(float(vector_score), 4),
+                    "chunk_score": round(float(chunk_score), 4),
+                    "lexical_score": round(float(lexical_score), 4),
+                    "chunk_count": len(chunks),
+                    "best_chunk": best_chunk,
+                    "matched_terms": self._find_matched_terms(query, document),
+                    "semantic_spans": semantic_spans,
                 }
             )
 
-        return results
+        return sorted(results, key=lambda item: item["score"], reverse=True)[:top_k]
+
+    def evaluate(self, documents: List[Dict], benchmark_cases: List[Dict], ks: tuple[int, ...] = (1, 3, 5)) -> Dict:
+        if not benchmark_cases:
+            empty_metrics = [{"k": value, "value": 0.0} for value in ks]
+            return {
+                "benchmark_queries": 0,
+                "indexed_documents": len(documents),
+                "precision_at_k": empty_metrics,
+                "recall_at_k": empty_metrics,
+                "hit_rate_at_k": empty_metrics,
+                "mrr": 0.0,
+                "cases": [],
+            }
+
+        precision_totals = {k: 0.0 for k in ks}
+        recall_totals = {k: 0.0 for k in ks}
+        hit_rate_totals = {k: 0.0 for k in ks}
+        reciprocal_ranks: List[float] = []
+        case_summaries = []
+
+        for case in benchmark_cases:
+            expected_titles = case.get("expected_titles", [])
+            relevant_titles = {title.lower() for title in expected_titles}
+            max_k = max(ks)
+            ranked = self.search(case["query"], documents, top_k=max_k)
+            ranked_titles = [item["title"].lower() for item in ranked]
+
+            reciprocal_rank = 0.0
+            for index, title in enumerate(ranked_titles, start=1):
+                if title in relevant_titles:
+                    reciprocal_rank = 1 / index
+                    break
+            reciprocal_ranks.append(reciprocal_rank)
+
+            for k in ks:
+                top_titles = ranked_titles[:k]
+                unique_hits = len(set(top_titles) & relevant_titles)
+                precision_totals[k] += unique_hits / k
+                recall_totals[k] += unique_hits / max(len(relevant_titles), 1)
+                hit_rate_totals[k] += 1.0 if unique_hits > 0 else 0.0
+
+            case_summaries.append(
+                {
+                    "query": case["query"],
+                    "expected_titles": expected_titles,
+                    "top_result_title": ranked[0]["title"] if ranked else None,
+                    "reciprocal_rank": round(reciprocal_rank, 4),
+                    "found_in_top_k": reciprocal_rank > 0,
+                }
+            )
+
+        total_cases = len(benchmark_cases)
+        return {
+            "benchmark_queries": total_cases,
+            "indexed_documents": len(documents),
+            "precision_at_k": [
+                {"k": k, "value": round(precision_totals[k] / total_cases, 4)}
+                for k in ks
+            ],
+            "recall_at_k": [
+                {"k": k, "value": round(recall_totals[k] / total_cases, 4)}
+                for k in ks
+            ],
+            "hit_rate_at_k": [
+                {"k": k, "value": round(hit_rate_totals[k] / total_cases, 4)}
+                for k in ks
+            ],
+            "mrr": round(sum(reciprocal_ranks) / total_cases, 4),
+            "cases": case_summaries,
+        }

@@ -31,6 +31,16 @@ def _row_to_document(row: sqlite3.Row) -> Dict:
     }
 
 
+def _row_to_chunk(row: sqlite3.Row) -> Dict:
+    return {
+        "id": row["id"],
+        "document_id": row["document_id"],
+        "chunk_index": row["chunk_index"],
+        "content": row["content"],
+        "embedding": json.loads(row["embedding"] or "[]"),
+    }
+
+
 def ensure_storage() -> None:
     get_data_dir().mkdir(parents=True, exist_ok=True)
     with _connect() as connection:
@@ -48,6 +58,18 @@ def ensure_storage() -> None:
             )
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS document_chunks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                document_id INTEGER NOT NULL,
+                chunk_index INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                embedding TEXT NOT NULL DEFAULT '[]',
+                FOREIGN KEY(document_id) REFERENCES documents(id)
+            )
+            """
+        )
         columns = {
             row["name"]
             for row in connection.execute("PRAGMA table_info(documents)").fetchall()
@@ -56,10 +78,16 @@ def ensure_storage() -> None:
             connection.execute("ALTER TABLE documents ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'")
         if "source_filename" not in columns:
             connection.execute("ALTER TABLE documents ADD COLUMN source_filename TEXT")
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_document_chunks_document_id
+            ON document_chunks(document_id, chunk_index)
+            """
+        )
         connection.commit()
 
 
-def load_documents(sort_by: str = "id", sort_order: str = "asc") -> List[Dict]:
+def load_documents(sort_by: str = "id", sort_order: str = "asc", include_chunks: bool = False) -> List[Dict]:
     ensure_storage()
     allowed_sort_fields = {
         "id": "id",
@@ -78,7 +106,25 @@ def load_documents(sort_by: str = "id", sort_order: str = "asc") -> List[Dict]:
             ORDER BY {order_by} {direction}, id ASC
             """
         ).fetchall()
-    return [_row_to_document(row) for row in rows]
+        documents = [_row_to_document(row) for row in rows]
+        if include_chunks and documents:
+            document_map = {document["id"]: document for document in documents}
+            for document in documents:
+                document["chunks"] = []
+
+            chunk_rows = connection.execute(
+                """
+                SELECT id, document_id, chunk_index, content, embedding
+                FROM document_chunks
+                ORDER BY document_id ASC, chunk_index ASC
+                """
+            ).fetchall()
+            for row in chunk_rows:
+                chunk = _row_to_chunk(row)
+                document = document_map.get(chunk["document_id"])
+                if document is not None:
+                    document["chunks"].append(chunk)
+    return documents
 
 
 def get_document(document_id: int) -> Dict | None:
@@ -98,6 +144,7 @@ def get_document(document_id: int) -> Dict | None:
 def save_documents(documents: List[Dict]) -> None:
     ensure_storage()
     with _connect() as connection:
+        connection.execute("DELETE FROM document_chunks")
         connection.execute("DELETE FROM documents")
         for document in documents:
             created_at = document.get("created_at") or _now_iso()
@@ -194,9 +241,30 @@ def update_document_embedding(document_id: int, embedding: List[float]) -> None:
         connection.commit()
 
 
+def replace_document_chunks(document_id: int, chunks: List[Dict]) -> None:
+    ensure_storage()
+    with _connect() as connection:
+        connection.execute("DELETE FROM document_chunks WHERE document_id = ?", (document_id,))
+        for index, chunk in enumerate(chunks):
+            connection.execute(
+                """
+                INSERT INTO document_chunks (document_id, chunk_index, content, embedding)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    document_id,
+                    chunk.get("chunk_index", index),
+                    chunk["content"].strip(),
+                    json.dumps(chunk.get("embedding", []), ensure_ascii=False),
+                ),
+            )
+        connection.commit()
+
+
 def delete_document(document_id: int) -> bool:
     ensure_storage()
     with _connect() as connection:
+        connection.execute("DELETE FROM document_chunks WHERE document_id = ?", (document_id,))
         cursor = connection.execute("DELETE FROM documents WHERE id = ?", (document_id,))
         connection.commit()
     return cursor.rowcount > 0
@@ -206,4 +274,11 @@ def count_documents() -> int:
     ensure_storage()
     with _connect() as connection:
         row = connection.execute("SELECT COUNT(*) AS count FROM documents").fetchone()
+    return int(row["count"])
+
+
+def count_document_chunks() -> int:
+    ensure_storage()
+    with _connect() as connection:
+        row = connection.execute("SELECT COUNT(*) AS count FROM document_chunks").fetchone()
     return int(row["count"])

@@ -49,5 +49,8 @@ def test_search_response_exposes_hybrid_scores():
     result = response.json()["results"][0]
     assert result["title"] == "Как получить справку с места работы"
     assert result["vector_score"] > 0
+    assert result["chunk_score"] > 0
     assert result["lexical_score"] > 0
+    assert result["chunk_count"] >= 1
+    assert result["best_chunk"]
     assert result["score"] >= result["vector_score"] * 0.7

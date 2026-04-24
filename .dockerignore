@@ -5,6 +5,10 @@ venv
 __pycache__
 *.pyc
 *.log
+.env
+.env.local
+.coverage
+htmlcov
 data/documents.json
 data/documents.sqlite3
 data/*.db

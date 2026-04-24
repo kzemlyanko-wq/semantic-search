@@ -4,7 +4,12 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.config import STATIC_DIR, get_legacy_documents_path, get_sample_documents_path
+from app.config import (
+    STATIC_DIR,
+    get_evaluation_queries_path,
+    get_legacy_documents_path,
+    get_sample_documents_path,
+)
 from app.document_parser import SUPPORTED_IMPORT_FORMATS, parse_uploaded_documents
 from app.schemas import (
     DocumentCreate,
@@ -12,6 +17,7 @@ from app.schemas import (
     DocumentUpdate,
     ImportResponse,
     MessageResponse,
+    SearchMetricsResponse,
     ReindexResponse,
     SearchResponse,
 )
@@ -23,6 +29,7 @@ from app.storage import (
     ensure_storage,
     get_document,
     load_documents,
+    replace_document_chunks,
     save_documents,
     update_document,
     update_document_embedding,
@@ -57,6 +64,17 @@ def _load_seed_documents() -> list[dict]:
     return []
 
 
+def _load_evaluation_queries() -> list[dict]:
+    path = get_evaluation_queries_path()
+    if not path.exists():
+        return []
+    with path.open("r", encoding="utf-8") as file:
+        import json
+
+        payload = json.load(file)
+    return payload if isinstance(payload, list) else []
+
+
 def seed_documents_if_empty() -> None:
     if count_documents() > 0:
         return
@@ -66,15 +84,14 @@ def seed_documents_if_empty() -> None:
 
 
 def ensure_document_embeddings(force: bool = False) -> int:
-    documents = load_documents()
+    documents = load_documents(include_chunks=True)
     reindexed = 0
 
     for document in documents:
-        if force or not document.get("embedding"):
-            embedding = search_engine.encode_text(
-                search_engine.build_document_text(document["title"], document["content"])
-            )
-            update_document_embedding(document["id"], embedding)
+        if force or not document.get("embedding") or not document.get("chunks"):
+            index_payload = search_engine.index_document(document["title"], document["content"])
+            update_document_embedding(document["id"], index_payload["document_embedding"])
+            replace_document_chunks(document["id"], index_payload["chunks"])
             reindexed += 1
 
     return reindexed
@@ -86,8 +103,16 @@ def _create_document_with_embedding(
     source: str = "manual",
     source_filename: str | None = None,
 ) -> dict:
-    embedding = search_engine.encode_text(search_engine.build_document_text(title, content))
-    return add_document(title, content, embedding, source=source, source_filename=source_filename)
+    index_payload = search_engine.index_document(title, content)
+    document = add_document(
+        title,
+        content,
+        index_payload["document_embedding"],
+        source=source,
+        source_filename=source_filename,
+    )
+    replace_document_chunks(document["id"], index_payload["chunks"])
+    return document
 
 
 @asynccontextmanager
@@ -99,8 +124,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Semantic Search Knowledge Base",
-    description="Система семантического поиска по базе знаний компании",
+    title="Semantic Knowledge Retrieval System",
+    description="Локальная система интеллектуального поиска по корпоративной базе знаний",
     version="2.0.0",
     lifespan=lifespan,
 )
@@ -146,10 +171,11 @@ def create_document(payload: DocumentCreate):
 def edit_document(document_id: int, payload: DocumentUpdate):
     title = payload.title.strip()
     content = payload.content.strip()
-    embedding = search_engine.encode_text(search_engine.build_document_text(title, content))
-    document = update_document(document_id, title, content, embedding)
+    index_payload = search_engine.index_document(title, content)
+    document = update_document(document_id, title, content, index_payload["document_embedding"])
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
+    replace_document_chunks(document_id, index_payload["chunks"])
     return _to_document_response(document)
 
 
@@ -204,6 +230,13 @@ def reindex_documents():
     return {"reindexed": ensure_document_embeddings(force=True)}
 
 
+@app.get("/search/metrics", response_model=SearchMetricsResponse)
+def search_metrics():
+    documents = load_documents(include_chunks=True)
+    benchmark_cases = _load_evaluation_queries()
+    return search_engine.evaluate(documents=documents, benchmark_cases=benchmark_cases)
+
+
 @app.get("/search", response_model=SearchResponse)
 def search(query: str, top_k: int = 3):
     query = query.strip()
@@ -214,7 +247,7 @@ def search(query: str, top_k: int = 3):
     if top_k < 1 or top_k > 10:
         raise HTTPException(status_code=400, detail="top_k must be between 1 and 10")
 
-    documents = load_documents()
+    documents = load_documents(include_chunks=True)
     results = search_engine.search(query=query, documents=documents, top_k=top_k)
 
     return {

@@ -13,10 +13,8 @@ const formStatus = document.getElementById("formStatus");
 const saveDocumentBtn = document.getElementById("saveDocumentBtn");
 const cancelEditBtn = document.getElementById("cancelEditBtn");
 
-const documentCount = document.getElementById("documentCount");
 const documentsStatus = document.getElementById("documentsStatus");
 const documentsList = document.getElementById("documentsList");
-const refreshDocsBtn = document.getElementById("refreshDocsBtn");
 const sortBySelect = document.getElementById("sortBySelect");
 const sortOrderSelect = document.getElementById("sortOrderSelect");
 
@@ -65,9 +63,7 @@ function appendHighlightedText(parent, text, terms = [], spans = []) {
     });
 
   if (terms.length) {
-    const escapedTerms = terms
-      .map(escapeRegExp)
-      .sort((a, b) => b.length - a.length);
+    const escapedTerms = terms.map(escapeRegExp).sort((a, b) => b.length - a.length);
     const pattern = new RegExp(`[A-Za-zА-Яа-яЁё0-9-]*(${escapedTerms.join("|")})[A-Za-zА-Яа-яЁё0-9-]*`, "gi");
 
     text.replace(pattern, (match, _term, index) => {
@@ -109,31 +105,53 @@ function appendHighlightedText(parent, text, terms = [], spans = []) {
   }
 }
 
+function buildResultExplanation(item) {
+  const parts = [];
+  const matchedTerms = (item.matched_terms || []).slice(0, 3);
+
+  if (matchedTerms.length) {
+    parts.push(`Совпали слова: ${matchedTerms.join(", ")}`);
+  }
+
+  if (!parts.length) {
+    return item.best_chunk
+      ? "Документ найден по смысловой близости запроса."
+      : "Документ найден по общей близости текста к запросу.";
+  }
+
+  return parts.join(". ");
+}
+
 function renderResults(items) {
   resultsContainer.innerHTML = "";
 
   if (!items.length) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = "Ничего не найдено";
+    empty.textContent = "По запросу пока не найдено релевантных документов";
     resultsContainer.appendChild(empty);
     return;
   }
 
   items.forEach((item, index) => {
-    const card = document.createElement("div");
+    const card = document.createElement("article");
     card.className = "result-card";
 
-    const top = document.createElement("div");
-    top.className = "result-top";
+    const head = document.createElement("div");
+    head.className = "result-head";
 
-    const rank = document.createElement("span");
-    rank.className = "rank";
-    rank.textContent = `#${index + 1}`;
+    const badge = document.createElement("span");
+    badge.className = "result-rank";
+    badge.textContent = `#${index + 1}`;
 
-    const score = document.createElement("span");
-    score.className = "score";
-    score.textContent = `score: ${item.score} · vector ${item.vector_score} · text ${item.lexical_score}`;
+    const score = document.createElement("div");
+    score.className = "score-badges";
+    score.innerHTML = `
+      <span>score ${item.score}</span>
+      <span>semantic ${item.vector_score}</span>
+      <span>chunk ${item.chunk_score}</span>
+      <span>lexical ${item.lexical_score}</span>
+    `;
 
     const title = document.createElement("h3");
     appendHighlightedText(title, item.title, item.matched_terms || [], item.semantic_spans || []);
@@ -148,23 +166,21 @@ function renderResults(items) {
 
     const explanation = document.createElement("div");
     explanation.className = "match-note";
-    const termText = item.matched_terms?.length ? `слова: ${item.matched_terms.join(", ")}` : "";
-    const spanText = item.semantic_spans?.length ? `фразы: ${item.semantic_spans.join(" / ")}` : "";
-    explanation.textContent = [termText, spanText].filter(Boolean).join("; ") || "Подсветка не найдена, результат выбран по embedding-близости документа.";
+    explanation.textContent = buildResultExplanation(item);
 
     const toggleButton = document.createElement("button");
     toggleButton.type = "button";
     toggleButton.className = "ghost-btn inline-btn";
-    toggleButton.textContent = "Показать полностью";
+    toggleButton.textContent = "Развернуть документ";
     toggleButton.addEventListener("click", () => {
       const isExpanded = !fullText.classList.contains("hidden");
       fullText.classList.toggle("hidden", isExpanded);
       preview.classList.toggle("hidden", !isExpanded);
-      toggleButton.textContent = isExpanded ? "Показать полностью" : "Свернуть";
+      toggleButton.textContent = isExpanded ? "Развернуть документ" : "Свернуть";
     });
 
-    top.append(rank, score);
-    card.append(top, title, preview, fullText, explanation);
+    head.append(badge, score);
+    card.append(head, title, preview, fullText, explanation);
     if (item.content !== item.content_preview) {
       card.appendChild(toggleButton);
     }
@@ -173,7 +189,6 @@ function renderResults(items) {
 }
 
 function renderDocuments(documents) {
-  documentCount.textContent = documents.length;
   documentsList.innerHTML = "";
 
   if (!documents.length) {
@@ -196,7 +211,7 @@ function renderDocuments(documents) {
     const uploadedAt = doc.created_at ? new Date(doc.created_at).toLocaleString("ru-RU") : "дата неизвестна";
     const sourceText = doc.source === "import" && doc.source_filename
       ? `импортирован из "${doc.source_filename}"`
-      : "документ создан вручную";
+      : "создан вручную";
     meta.textContent = `${doc.content.length} символов · embedding ${doc.embedding_dimensions} · ${uploadedAt} · ${sourceText}`;
 
     const actions = document.createElement("div");
@@ -236,7 +251,7 @@ function resetDocumentForm() {
 }
 
 async function loadDocuments() {
-  setStatus(documentsStatus, "Загружаем список документов...");
+  setStatus(documentsStatus, "Загружаем документы...");
 
   try {
     const params = new URLSearchParams({
@@ -261,30 +276,47 @@ async function searchDocuments() {
   const query = searchInput.value.trim();
 
   if (!query) {
-    setStatus(searchStatus, "Введите запрос или выберите пример", "error");
+    setStatus(searchStatus, "Введите запрос или выберите один из примеров", "error");
     searchInput.focus();
     return;
   }
 
-  setStatus(searchStatus, "Идет семантический поиск...");
+  setStatus(searchStatus, "Идет поиск по индексированным чанкам и документам...");
   setLoading(searchBtn, true, "Ищем...");
   resultsContainer.innerHTML = "";
 
   try {
-    const topK = topKSelect.value;
-    const response = await fetch(`/search?query=${encodeURIComponent(query)}&top_k=${topK}`);
+    const response = await fetch(`/search?query=${encodeURIComponent(query)}&top_k=${topKSelect.value}`);
     const data = await response.json();
 
     if (!response.ok) {
       throw new Error(data.detail || "Ошибка поиска");
     }
 
-    setStatus(searchStatus, `Найдено результатов: ${data.results.length}`, "success");
+    setStatus(searchStatus, `Получено результатов: ${data.results.length}`, "success");
     renderResults(data.results);
   } catch (error) {
     setStatus(searchStatus, error.message, "error");
   } finally {
     setLoading(searchBtn, false);
+  }
+}
+
+async function reindexDocuments() {
+  setStatus(documentsStatus, "Пересчитываем индекс...");
+
+  try {
+    const response = await fetch("/reindex", { method: "POST" });
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.detail || "Ошибка переиндексации");
+    }
+
+    setStatus(documentsStatus, `Переиндексировано документов: ${data.reindexed}`, "success");
+    await loadDocuments();
+  } catch (error) {
+    setStatus(documentsStatus, error.message, "error");
   }
 }
 
@@ -306,12 +338,10 @@ examples.addEventListener("click", (event) => {
   searchDocuments();
 });
 
-refreshDocsBtn.addEventListener("click", loadDocuments);
-
 function updateSortOrderLabels() {
   const isTitleSort = sortBySelect.value === "title";
-  sortOrderSelect.options[0].textContent = isTitleSort ? "От Я-А" : "Сначала новые";
-  sortOrderSelect.options[1].textContent = isTitleSort ? "От А-Я" : "Сначала старые";
+  sortOrderSelect.options[0].textContent = isTitleSort ? "От Я до А" : "Сначала новые";
+  sortOrderSelect.options[1].textContent = isTitleSort ? "От А до Я" : "Сначала старые";
 }
 
 sortBySelect.addEventListener("change", () => {
@@ -336,28 +366,25 @@ documentForm.addEventListener("submit", async (event) => {
     return;
   }
 
-  const submitButton = documentForm.querySelector("button[type='submit']");
   const documentId = documentIdInput.value;
   const isEdit = Boolean(documentId);
-  setStatus(formStatus, "Считаем embedding и сохраняем документ...");
+  const submitButton = documentForm.querySelector("button[type='submit']");
+  setStatus(formStatus, "Строим embedding и индексируем чанки...");
   setLoading(submitButton, true, isEdit ? "Обновляем..." : "Сохраняем...");
 
   try {
     const response = await fetch(isEdit ? `/documents/${documentId}` : "/add-document", {
       method: isEdit ? "PUT" : "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title, content })
     });
-
     const data = await response.json();
 
     if (!response.ok) {
       throw new Error(data.detail || "Ошибка сохранения");
     }
 
-    setStatus(formStatus, `Документ "${data.title}" сохранен, embedding: ${data.embedding_dimensions}`, "success");
+    setStatus(formStatus, `Документ "${data.title}" сохранен`, "success");
     resetDocumentForm();
     await loadDocuments();
   } catch (error) {
@@ -393,7 +420,7 @@ importForm.addEventListener("submit", async (event) => {
 
   const file = fileInput.files[0];
   if (!file) {
-    setStatus(importStatus, "Выберите .json, .txt, .md, .csv, .pdf или .docx файл", "error");
+    setStatus(importStatus, "Выберите файл для загрузки", "error");
     return;
   }
 
@@ -401,7 +428,7 @@ importForm.addEventListener("submit", async (event) => {
   const formData = new FormData();
   formData.append("file", file);
 
-  setStatus(importStatus, "Импортируем и считаем embeddings...");
+  setStatus(importStatus, "Извлекаем текст и индексируем чанки...");
   setLoading(submitButton, true, "Импорт...");
 
   try {
@@ -415,7 +442,7 @@ importForm.addEventListener("submit", async (event) => {
       throw new Error(data.detail || "Ошибка импорта");
     }
 
-    setStatus(importStatus, `Импортировано: ${data.imported}, пропущено: ${data.skipped}`, "success");
+    setStatus(importStatus, `Импортировано ${data.imported}, пропущено ${data.skipped}`, "success");
     importForm.reset();
     await loadDocuments();
   } catch (error) {

@@ -1,5 +1,7 @@
 FROM python:3.11-slim
 
+ARG PRELOAD_MODEL=0
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     SEMANTIC_SEARCH_OFFLINE=0
@@ -11,12 +13,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
+RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu torch==2.5.1+cpu
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
-RUN python scripts/download_model.py
-
-ENV SEMANTIC_SEARCH_OFFLINE=1
+RUN if [ "$PRELOAD_MODEL" = "1" ]; then python scripts/download_model.py; fi
 
 EXPOSE 8000
 
